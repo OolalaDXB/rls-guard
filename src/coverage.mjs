@@ -22,18 +22,24 @@
  *   coverage.required_checks     (default [])  e.g. [STATE]: a required check
  *                                              that did not run → block
  *
- * A scanned schema with no table is always a violation: it is either a typo
- * or a replay that did not happen.
+ * A scanned schema with nothing to inspect — no table AND no SECURITY DEFINER
+ * function — is always a violation: it is either a typo or a replay that did
+ * not happen. A schema holding only definer functions (an API schema, where
+ * the callable surface lives while the tables live elsewhere) is not empty:
+ * I4 inspects those functions, so it is reported as definer-only, not failed.
+ * An invoker function or a view alone does not count — no invariant looks at
+ * it.
  *
- * Pure function of the introspected tables — no query of its own.
+ * Pure function of the introspected tables and functions — no query of its own.
  */
 import { effectiveSchemas, matchTableException } from "./config.mjs";
 
 /**
- * @param tables  [{ table_fqn, has_tenant_column }] for the effective schemas
+ * @param tables     [{ table_fqn, has_tenant_column }] for the effective schemas
+ * @param functions  [{ signature, security }] for the effective schemas (introspection)
  * @returns { violations, summary }
  */
-export function evaluateCoverage(config, tables, { notRun = [] } = {}) {
+export function evaluateCoverage(config, tables, { notRun = [], functions = [] } = {}) {
   const violations = [];
   const cov = config.coverage;
   const push = (message, extra = {}) => violations.push({ invariant: "COVERAGE", message, ...extra });
@@ -44,10 +50,20 @@ export function evaluateCoverage(config, tables, { notRun = [] } = {}) {
     const s = t.table_fqn.split(".")[0];
     bySchema.set(s, (bySchema.get(s) ?? 0) + 1);
   }
+  const definersBySchema = new Map();
+  for (const f of functions) {
+    if (f.security !== "definer") continue;
+    const s = f.signature.split(".")[0];
+    definersBySchema.set(s, (definersBySchema.get(s) ?? 0) + 1);
+  }
+  const definerOnly = [];
   for (const [schema, n] of bySchema) {
-    if (n === 0) {
-      push(`Schema "${schema}" is listed in schemas.include but contains no table — nothing was checked there (typo, or migrations not replayed).`);
+    if (n > 0) continue;
+    if ((definersBySchema.get(schema) ?? 0) > 0) {
+      definerOnly.push(schema);
+      continue;
     }
+    push(`Schema "${schema}" is listed in schemas.include but contains no table and no SECURITY DEFINER function — nothing was checked there (typo, or migrations not replayed).`);
   }
 
   // Same rule as the invariants: a tenant-column table declared global is out of scope.
@@ -102,6 +118,7 @@ export function evaluateCoverage(config, tables, { notRun = [] } = {}) {
     violations,
     summary: {
       schemas_scanned: schemas,
+      schemas_definer_only: definerOnly,
       tables_total: tables.length,
       tenant_tables: tenantTables.length,
       tables_untracked: untracked,
