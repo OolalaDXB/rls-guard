@@ -300,6 +300,30 @@ console.log("\n[13] coverage — a check that inspected nothing is not a pass");
   const oos = cli(["check"], { url: PASS_URL, cwd: dir, config: writeCfg("oos.yml", `tenant:\n  columns: [tenant_id]\n  scope_functions: [current_tenant_id]\nschemas:\n  include: [public]\nexceptions:\n  public_policies:\n    - name: app_settings_public_read\n      reason: "public settings"\n${HEAD}`) });
   assertThat("exception on an out-of-scope table: flagged as attesting nothing", /app_settings_public_read names a policy of public\.app_settings, a table without tenant column/.test(oos.out), oos.out);
 
+  // (c') A schema that holds only SECURITY DEFINER functions (an API schema) is not empty: I4
+  // inspected them. It must not be a COVERAGE violation — and its unguarded definer must still block.
+  // A schema with only an INVOKER function (nothing I4 looks at) stays a COVERAGE violation.
+  {
+    const t = new pg.Client({ connectionString: PASS_URL });
+    await t.connect();
+    await t.query(`create schema api;
+      create function api.read_widgets() returns bigint language sql security definer set search_path = '' as $$ select count(*) from public.widgets $$;
+      grant usage on schema api to authenticated; grant execute on function api.read_widgets() to authenticated;
+      create schema helpers; create function helpers.one() returns int language sql as $$ select 1 $$;`);
+    const apiCfg = writeCfg("api.yml", `tenant:\n  columns: [tenant_id]\n  scope_functions: [current_tenant_id]\nschemas:\n  include: [public, api]\n${HEAD}`);
+    const api = cli(["check"], { url: PASS_URL, cwd: dir, config: apiCfg });
+    assertThat("definer-only schema: no COVERAGE violation", !/\[COVERAGE\].*"api"/.test(api.out), `code=${api.code}\n${api.out}`);
+    assertThat("definer-only schema: its unguarded definer still blocks (I4)", api.code === 1 && /\[I4\].*api\.read_widgets/.test(api.out), `code=${api.code}\n${api.out}`);
+    await t.query("create or replace function api.read_widgets() returns bigint language sql security definer set search_path = '' as $$ select count(*) from public.widgets where tenant_id = public.current_tenant_id() $$");
+    const apiOk = cli(["check"], { url: PASS_URL, cwd: dir, config: apiCfg });
+    assertThat("definer-only schema with a guarded definer → pass", apiOk.code === 0, `code=${apiOk.code}\n${apiOk.out}`);
+    assertThat("the scope line names the definer-only schema", /inspected by I4: api\./.test(apiOk.out), apiOk.out);
+    const helpers = cli(["check"], { url: PASS_URL, cwd: dir, config: writeCfg("helpers.yml", `tenant:\n  columns: [tenant_id]\n  scope_functions: [current_tenant_id]\nschemas:\n  include: [public, helpers]\n${HEAD}`) });
+    assertThat("schema with only an invoker function: still a COVERAGE violation", helpers.code === 1 && /\[COVERAGE\].*"helpers".*no table/.test(helpers.out), `code=${helpers.code}\n${helpers.out}`);
+    await t.query("drop schema api cascade; drop schema helpers cascade;");
+    await t.end();
+  }
+
   // (i) Evidence carries the scope, so a consumer can assert it without a script of its own.
   const rdir = join(dir, "ev");
   cli(["check", "--report-dir", rdir], { url: PASS_URL, cwd: dir, config: CONFIG });

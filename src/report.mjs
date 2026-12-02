@@ -115,6 +115,7 @@ async function buildReport(client, config, violations, baselinePresent, coverage
     verdict: violations.length === 0 ? "pass" : "block",
     scope: {
       schemas_scanned: schemas,
+      schemas_definer_only: coverageSummary?.schemas_definer_only ?? [],
       tenant_columns: config.tenant.columns,
       tenant_scope_functions: config.tenant.scope_functions,
       identity_anchors: config.identity_anchors,

@@ -125,7 +125,11 @@ coverage:
 ```
 
 Always enforced, not configurable: a schema listed in `schemas.include` that
-contains no table is a `COVERAGE` violation.
+contains no table **and no SECURITY DEFINER function** is a `COVERAGE` violation.
+A schema holding only definer functions (an API schema, the callable surface of
+tables living elsewhere) is not empty: I4 inspects those functions, and the
+scope line and the evidence (`scope.schemas_definer_only`) name it. An invoker
+function or a view alone does not count — no invariant looks at it.
 
 Every run prints the scope and one status per check — `pass`, `FAIL` or
 `NOT RUN` — and the evidence carries `checks_not_run`,

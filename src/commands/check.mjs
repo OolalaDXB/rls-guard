@@ -33,7 +33,7 @@ export async function check(client, config, { snapshotPath, reportDir }) {
 
   // What was actually inspected. An empty or partial scope is a result of its
   // own (COVERAGE), never folded into a pass.
-  const coverage = evaluateCoverage(config, live.tables, { notRun });
+  const coverage = evaluateCoverage(config, live.tables, { notRun, functions: live.functions });
   violations.push(...coverage.violations);
 
   const stale = unusedExceptions(config);
@@ -98,6 +98,9 @@ function printScope(summary, violations, notRun) {
       (summary.tables_untracked.length > 0
         ? `; ${summary.tables_untracked.length} table(s) carry no tenant column and are outside every invariant` +
           (summary.untracked_tables_mode === "report" ? " (coverage.untracked_tables: report)" : "")
+        : "") +
+      (summary.schemas_definer_only.length > 0
+        ? `; schema(s) with SECURITY DEFINER functions and no table, inspected by I4: ${summary.schemas_definer_only.join(", ")}`
         : "") +
       "."
   );
